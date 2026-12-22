@@ -35,14 +35,14 @@ Add a `NetworkRelay` component to your scene and fill in the Inspector fields:
 ## Usage
 
 ```csharp
-// Host — server generates code and password; show them to the player so they can share with the client
+// Host — the server generates the code; show it to the player so they can share it
 var session = await NetworkRelay.instance.host();
-Debug.Log($"Code: {session.code}  Password: {session.password}");
+Debug.Log($"Code: {session.code}");
 
-// Host with a known code and password
-var session = await NetworkRelay.instance.host(code: "123456", password: "hunter2");
+// Host with your own code and password
+var session = await NetworkRelay.instance.host(code: "K7WQ4M", password: "hunter2");
 
-// Join
+// Join (pass null if the session has no password)
 var session = await NetworkRelay.instance.join(code, password);
 ```
 
