@@ -10,13 +10,14 @@ namespace OpenRelay {
 /// <summary>
 /// INetworkInterface that routes all UTP traffic through an openrelay UDP relay.
 /// Send: prepends [4 bytes sessionToken BE][4 bytes peerToken][1 byte targetPeerIndex] to every packet.
-/// Receive: strips the [4 bytes senderIndex] the relay prepends, maps it to synthetic endpoint 10.0.0.{senderIndex}.
+/// Receive: strips the [1 byte senderIndex] the relay prepends, maps it to synthetic endpoint 10.0.0.{senderIndex}.
 /// </summary>
 public struct RelayNetworkInterface : INetworkInterface {
     private int _stateId;
     private const ushort SyntheticPort = 7777;
+    private const byte HeartbeatTarget = 0;
 
-    public const string HostAddress = "10.0.0.0";
+    public const string HostAddress = "10.0.0.1";
     public const ushort HostPort = SyntheticPort;
 
     public static NetworkEndpoint HostEndpoint => NetworkEndpoint.Parse(HostAddress, HostPort);
@@ -33,7 +34,7 @@ public struct RelayNetworkInterface : INetworkInterface {
     /// <param name="relayPort">UDP port of the relay server.</param>
     /// <param name="sessionToken">Token identifying the session on the relay.</param>
     /// <param name="peerToken">4-byte token identifying this peer within the session.</param>
-    public void Configure(string relayHost, int relayPort, uint sessionToken, byte[] peerToken, byte peerIndex) {
+    public void Configure(string relayHost, int relayPort, uint sessionToken, byte[] peerToken) {
         var s = new State();
         var addresses = Dns.GetHostAddresses(relayHost);
         s.RelayEndpoint = new IPEndPoint(addresses[0], relayPort);
@@ -45,7 +46,7 @@ public struct RelayNetworkInterface : INetworkInterface {
         s.SendHeader[2] = (byte)(sessionToken >> 8);
         s.SendHeader[3] = (byte)(sessionToken);
         System.Buffer.BlockCopy(peerToken, 0, s.SendHeader, 4, 4);
-        s.SendHeader[8] = peerIndex;
+        s.SendHeader[8] = HeartbeatTarget;
 
         _stateId = State.Register(s);
     }
@@ -67,15 +68,15 @@ public struct RelayNetworkInterface : INetworkInterface {
         var s = S;
 
         var now = System.Environment.TickCount;
-        if (!s.Registered || now - s.LastKeepaliveTick > 3000) {
+        if (!s.Registered || now - s.LastHeartbeatTick > 3000) {
             var firstPing = !s.Registered;
             s.Registered = true;
-            s.LastKeepaliveTick = now;
+            s.LastHeartbeatTick = now;
             try {
                 s.Socket.SendTo(s.SendHeader, s.RelayEndpoint);
                 if (firstPing) UnityEngine.Debug.Log($"[Relay] Registration ping sent to {s.RelayEndpoint}");
             } catch (SocketException ex) {
-                UnityEngine.Debug.LogWarning($"[Relay] Keepalive failed: {ex.SocketErrorCode}");
+                UnityEngine.Debug.LogWarning($"[Relay] Heartbeat failed: {ex.SocketErrorCode}");
             }
         }
 
@@ -96,7 +97,7 @@ public struct RelayNetworkInterface : INetworkInterface {
             if (lastDot >= 0 && lastColon > lastDot &&
                 byte.TryParse(epStr.Substring(lastDot + 1, lastColon - lastDot - 1), out var peerIdx))
                 sendBuf[8] = peerIdx;
-            // else byte 8 remains our own peerIndex (copied from SendHeader) — relay skips sender, nothing forwarded
+            // else byte 8 remains HeartbeatTarget (copied from SendHeader), so nothing is forwarded
 
             fixed (byte* dst = sendBuf)
                 UnsafeUtility.MemCpy(dst + 9,
@@ -124,22 +125,16 @@ public struct RelayNetworkInterface : INetworkInterface {
                 break;
             }
 
-            if (received < 4) continue;
+            if (received <= 1) continue;
 
-            var senderIndex = (uint)(
-                (s.RecvBuffer[0] << 24) |
-                (s.RecvBuffer[1] << 16) |
-                (s.RecvBuffer[2] << 8)  |
-                 s.RecvBuffer[3]);
-
-            if (received == 4) continue;
+            var senderIndex = s.RecvBuffer[0];
 
             var endpoint = NetworkEndpoint.Parse($"10.0.0.{senderIndex}", SyntheticPort);
 
             if (!arguments.ReceiveQueue.EnqueuePacket(out var packetProcessor)) continue;
 
             fixed (byte* src = s.RecvBuffer)
-                packetProcessor.AppendToPayload(src + 4, received - 4);
+                packetProcessor.AppendToPayload(src + 1, received - 1);
 
             packetProcessor.EndpointRef = endpoint;
         }
@@ -162,7 +157,7 @@ public struct RelayNetworkInterface : INetworkInterface {
         public byte[] SendHeader;
         public byte[] RecvBuffer;
         public bool Registered;
-        public int LastKeepaliveTick;
+        public int LastHeartbeatTick;
 
         public static int Register(State state) {
             var id = _nextId++;

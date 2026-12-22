@@ -66,7 +66,7 @@ public class NetworkRelay : MonoBehaviour {
 
     private void startNgo(SessionInfo session, bool isHost) {
         var relay = new RelayNetworkInterface();
-        relay.Configure(new Uri(relayUrl).Host, relayPort, session.sessionToken, session.peerToken, (byte)session.peerIndex);
+        relay.Configure(new Uri(relayUrl).Host, relayPort, session.sessionToken, session.peerToken);
 
         var transport = networkManager.GetComponent<UnityTransport>();
         transport.SetConnectionData(RelayNetworkInterface.HostAddress, RelayNetworkInterface.HostPort);
