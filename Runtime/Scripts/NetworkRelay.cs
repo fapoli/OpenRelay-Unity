@@ -17,6 +17,9 @@ public class NetworkRelay : MonoBehaviour {
         public int peerIndex;
     }
 
+    /// <summary>Peer index of whoever created the session.</summary>
+    public const int HostPeerIndex = 1;
+
     public static NetworkRelay instance { get; private set; }
 
     [SerializeField] private NetworkManager networkManager;
@@ -47,8 +50,9 @@ public class NetworkRelay : MonoBehaviour {
     /// </summary>
     /// <param name="code">Optional session code. A random one is assigned if omitted.</param>
     /// <param name="password">Optional session password.</param>
-    public async Task<SessionInfo> host(string code = null, string password = null) {
-        var session = await createSession(code, password);
+    /// <param name="isPublic">Whether to list the session publicly. Quick join only uses public sessions without a password.</param>
+    public async Task<SessionInfo> host(string code = null, string password = null, bool isPublic = false) {
+        var session = await createSession(code, password, isPublic);
         startNgo(session, isHost: true);
         return session;
     }
@@ -61,6 +65,18 @@ public class NetworkRelay : MonoBehaviour {
     public async Task<SessionInfo> join(string code, string password) {
         var session = await joinSession(code, password);
         startNgo(session, isHost: false);
+        return session;
+    }
+
+    /// <summary>
+    /// Joins an open public session with a free slot, or creates one if there is none.
+    /// Starts as host if this peer gets <see cref="HostPeerIndex"/>, and as client otherwise.
+    /// </summary>
+    /// <param name="label">Optional label for the session, if one is created.</param>
+    public async Task<SessionInfo> quickJoin(string label = null) {
+        var json = await post($"{relayUrl}/quickjoin", new QuickJoinRequest { label = label });
+        var session = parseSession(json, includePassword: false);
+        startNgo(session, isHost: session.peerIndex == HostPeerIndex);
         return session;
     }
 
@@ -79,8 +95,12 @@ public class NetworkRelay : MonoBehaviour {
 
     }
 
-    private async Task<SessionInfo> createSession(string code, string password) {
-        var json = await post($"{relayUrl}/sessions", new CreateSessionRequest { code = code, password = password });
+    private async Task<SessionInfo> createSession(string code, string password, bool isPublic) {
+        var json = await post($"{relayUrl}/sessions", new CreateSessionRequest {
+            code = code,
+            password = password,
+            visibility = isPublic ? "public" : "private",
+        });
         return parseSession(json, includePassword: true);
     }
 
@@ -129,11 +149,17 @@ public class NetworkRelay : MonoBehaviour {
     private class CreateSessionRequest {
         public string code;
         public string password;
+        public string visibility;
     }
 
     [Serializable]
     private class JoinSessionRequest {
         public string password;
+    }
+
+    [Serializable]
+    private class QuickJoinRequest {
+        public string label;
     }
 
     [Serializable]

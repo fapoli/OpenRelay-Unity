@@ -42,8 +42,14 @@ Debug.Log($"Code: {session.code}");
 // Host with your own code and password
 var session = await NetworkRelay.instance.host(code: "K7WQ4M", password: "hunter2");
 
+// Host a public session, which quick join can send players to
+var session = await NetworkRelay.instance.host(isPublic: true);
+
 // Join (pass null if the session has no password)
 var session = await NetworkRelay.instance.join(code, password);
+
+// Quick join — joins an open public session, or creates one and hosts it
+var session = await NetworkRelay.instance.quickJoin();
 ```
 
-`NetworkRelay` wires up the transport and starts NGO automatically.
+`NetworkRelay` wires up the transport and starts NGO automatically. When NGO shuts down, it leaves the session and the relay frees the slot right away.

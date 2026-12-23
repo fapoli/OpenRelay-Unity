@@ -15,7 +15,10 @@ namespace OpenRelay {
 public struct RelayNetworkInterface : INetworkInterface {
     private int _stateId;
     private const ushort SyntheticPort = 7777;
-    private const byte HeartbeatTarget = 0;
+    private const byte RelayTarget = 0;
+    private const byte HeartbeatCommand = 0;
+    private const byte LeaveCommand = 1;
+    private const int LeaveRepeats = 3;
 
     public const string HostAddress = "10.0.0.1";
     public const ushort HostPort = SyntheticPort;
@@ -46,7 +49,7 @@ public struct RelayNetworkInterface : INetworkInterface {
         s.SendHeader[2] = (byte)(sessionToken >> 8);
         s.SendHeader[3] = (byte)(sessionToken);
         System.Buffer.BlockCopy(peerToken, 0, s.SendHeader, 4, 4);
-        s.SendHeader[8] = HeartbeatTarget;
+        s.SendHeader[8] = RelayTarget;
 
         _stateId = State.Register(s);
     }
@@ -73,7 +76,7 @@ public struct RelayNetworkInterface : INetworkInterface {
             s.Registered = true;
             s.LastHeartbeatTick = now;
             try {
-                s.Socket.SendTo(s.SendHeader, s.RelayEndpoint);
+                s.SendCommand(HeartbeatCommand);
                 if (firstPing) UnityEngine.Debug.Log($"[Relay] Registration ping sent to {s.RelayEndpoint}");
             } catch (SocketException ex) {
                 UnityEngine.Debug.LogWarning($"[Relay] Heartbeat failed: {ex.SocketErrorCode}");
@@ -87,17 +90,19 @@ public struct RelayNetworkInterface : INetworkInterface {
             var packet = queue[i];
             if (packet.Length == 0) continue;
 
-            var sendBuf = new byte[9 + packet.Length];
-            System.Buffer.BlockCopy(s.SendHeader, 0, sendBuf, 0, 9);
-
             // Parse peerIndex from synthetic endpoint IP (10.0.0.{peerIndex})
             var epStr = packet.EndpointRef.ToString(); // "10.0.0.X:port"
             var lastDot = epStr.LastIndexOf('.');
             var lastColon = epStr.LastIndexOf(':');
-            if (lastDot >= 0 && lastColon > lastDot &&
-                byte.TryParse(epStr.Substring(lastDot + 1, lastColon - lastDot - 1), out var peerIdx))
-                sendBuf[8] = peerIdx;
-            // else byte 8 remains HeartbeatTarget (copied from SendHeader), so nothing is forwarded
+            if (lastDot < 0 || lastColon <= lastDot ||
+                !byte.TryParse(epStr.Substring(lastDot + 1, lastColon - lastDot - 1), out var peerIdx) ||
+                peerIdx == RelayTarget)
+                continue;
+
+            var sendBuf = new byte[9 + packet.Length];
+            System.Buffer.BlockCopy(s.SendHeader, 0, sendBuf, 0, 9);
+
+            sendBuf[8] = peerIdx;
 
             fixed (byte* dst = sendBuf)
                 UnsafeUtility.MemCpy(dst + 9,
@@ -142,9 +147,19 @@ public struct RelayNetworkInterface : INetworkInterface {
         return default;
     }
 
+    /// <summary>
+    /// Leaves the session, so the relay frees this peer's slot right away, and closes the socket.
+    /// </summary>
     public void Dispose() {
-        if (State.Registry.TryGetValue(_stateId, out var s))
-            s.Socket?.Close();
+        if (State.Registry.TryGetValue(_stateId, out var s) && s.Socket != null) {
+            try {
+                for (int i = 0; i < LeaveRepeats; i++)
+                    s.SendCommand(LeaveCommand);
+            } catch (SocketException ex) {
+                UnityEngine.Debug.LogWarning($"[Relay] Leave failed: {ex.SocketErrorCode}");
+            }
+            s.Socket.Close();
+        }
         State.Unregister(_stateId);
     }
 
@@ -158,6 +173,14 @@ public struct RelayNetworkInterface : INetworkInterface {
         public byte[] RecvBuffer;
         public bool Registered;
         public int LastHeartbeatTick;
+
+        /// <summary>Sends a one-byte command to the relay itself.</summary>
+        public void SendCommand(byte command) {
+            var packet = new byte[SendHeader.Length + 1];
+            System.Buffer.BlockCopy(SendHeader, 0, packet, 0, SendHeader.Length);
+            packet[SendHeader.Length] = command;
+            Socket.SendTo(packet, RelayEndpoint);
+        }
 
         public static int Register(State state) {
             var id = _nextId++;
