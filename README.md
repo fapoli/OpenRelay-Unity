@@ -52,4 +52,4 @@ var session = await NetworkRelay.instance.join(code, password);
 var session = await NetworkRelay.instance.quickJoin();
 ```
 
-`NetworkRelay` wires up the transport and starts NGO automatically. When NGO shuts down, it leaves the session and the relay frees the slot right away.
+`NetworkRelay` wires up the transport and starts NGO automatically. When NGO shuts down, it leaves the session and the relay frees the slot right away. If a player's IP changes, for example with a VPN or when switching from Wi-Fi to mobile data, it answers the relay's address check and stays in the session.

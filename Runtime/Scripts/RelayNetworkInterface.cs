@@ -11,6 +11,7 @@ namespace OpenRelay {
 /// INetworkInterface that routes all UTP traffic through an openrelay UDP relay.
 /// Send: prepends [4 bytes sessionToken BE][4 bytes peerToken][1 byte targetPeerIndex] to every packet.
 /// Receive: strips the [1 byte senderIndex] the relay prepends, maps it to synthetic endpoint 10.0.0.{senderIndex}.
+/// Packets from sender 0 are from the relay itself: address checks are answered, and none reach UTP.
 /// </summary>
 public struct RelayNetworkInterface : INetworkInterface {
     private int _stateId;
@@ -18,6 +19,8 @@ public struct RelayNetworkInterface : INetworkInterface {
     private const byte RelayTarget = 0;
     private const byte HeartbeatCommand = 0;
     private const byte LeaveCommand = 1;
+    private const byte AddressCheckCommand = 2;
+    private const int AddressCheckSize = 10;
     private const int LeaveRepeats = 3;
 
     public const string HostAddress = "10.0.0.1";
@@ -134,6 +137,14 @@ public struct RelayNetworkInterface : INetworkInterface {
 
             var senderIndex = s.RecvBuffer[0];
 
+            if (senderIndex == RelayTarget) {
+                if (received == AddressCheckSize && s.RecvBuffer[1] == AddressCheckCommand) {
+                    try { s.SendToRelay(s.RecvBuffer, 1, received - 1); }
+                    catch (SocketException) { }
+                }
+                continue;
+            }
+
             var endpoint = NetworkEndpoint.Parse($"10.0.0.{senderIndex}", SyntheticPort);
 
             if (!arguments.ReceiveQueue.EnqueuePacket(out var packetProcessor)) continue;
@@ -175,10 +186,13 @@ public struct RelayNetworkInterface : INetworkInterface {
         public int LastHeartbeatTick;
 
         /// <summary>Sends a one-byte command to the relay itself.</summary>
-        public void SendCommand(byte command) {
-            var packet = new byte[SendHeader.Length + 1];
+        public void SendCommand(byte command) => SendToRelay(new[] { command }, 0, 1);
+
+        /// <summary>Sends part of a buffer to the relay itself.</summary>
+        public void SendToRelay(byte[] payload, int offset, int count) {
+            var packet = new byte[SendHeader.Length + count];
             System.Buffer.BlockCopy(SendHeader, 0, packet, 0, SendHeader.Length);
-            packet[SendHeader.Length] = command;
+            System.Buffer.BlockCopy(payload, offset, packet, SendHeader.Length, count);
             Socket.SendTo(packet, RelayEndpoint);
         }
 
